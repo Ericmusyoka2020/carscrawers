@@ -12,7 +12,7 @@ const ALLOWED_ORIGINS = new Set([
   "https://cars.stackcrafts.com",
   "https://wariaracars.co.ke",
   "https://www.wariaracars.co.ke",
-  "https://main.wariaracars.co.ke",
+  "https://www.wariaracars.co.ke/admin.html",
   "https://cars.stackcrafts.com/adminnkk.html",
 ]);
 

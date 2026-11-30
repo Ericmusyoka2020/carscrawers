@@ -1,5 +1,6 @@
 
 
+
 import dotenv from "dotenv";
 import express from "express";
 import cors from "cors";
@@ -19,15 +20,14 @@ const ALLOWED_ORIGINS = new Set([
   "https://cars.stackcrafts.com",
   "https://wariaracars.co.ke",
   "https://www.wariaracars.co.ke",
-  "https://xbnvkmgerknvuuggnbcxzaqdcgiupeherbiri.wariaracars.co.ke/admin.html",
+  "https://main.wariaracars.co.ke",
 ]);
 
 const TURSO_DATABASE_URL = getEnv("TURSO_DATABASE_URL");
 const TURSO_AUTH_TOKEN = getEnv("TURSO_AUTH_TOKEN");
 const ADMIN_SECRET = getEnv("ADMIN_SECRET");
-const TALKSASA_API_URL = getEnv("TALKSASA_API_URL") || "https://bulksms.talksasa.com/api/v3/sms/send";
-const TALKSASA_API_TOKEN = getEnv("TALKSASA_API_TOKEN");
-const TALKSASA_SENDER_ID = getEnv("TALKSASA_SENDER_ID");
+const TALKSASA_API_URL = getEnv("TALKSASA_API_URL") || "https://parero.vercel.app/api/send-sms";
+const SMS_CONFIGURED = Boolean(TALKSASA_API_URL);
 const VAPID_PUBLIC_KEY = getEnv("VAPID_PUBLIC_KEY");
 const VAPID_PRIVATE_KEY = getEnv("VAPID_PRIVATE_KEY");
 const PUSH_SUBJECT = getEnv("VAPID_SUBJECT") || "mailto:Wariaracars@gmail.com";
@@ -802,8 +802,8 @@ function maskPhone(phone) {
 }
 
 async function sendSubAdminCode(phone, code) {
-  if (!TALKSASA_API_TOKEN || !TALKSASA_SENDER_ID) {
-    const error = new Error("SMS verification is not configured. Set TALKSASA_API_TOKEN and TALKSASA_SENDER_ID on the API server.");
+  if (!SMS_CONFIGURED) {
+    const error = new Error("SMS verification is not configured. Set TALKSASA_API_URL on the API server.");
     error.status = 503;
     throw error;
   }
@@ -819,15 +819,12 @@ async function sendSubAdminCode(phone, code) {
     response = await fetch(TALKSASA_API_URL, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${TALKSASA_API_TOKEN}`,
         "Content-Type": "application/json",
         Accept: "application/json",
       },
       signal: AbortSignal.timeout(15000),
       body: JSON.stringify({
-        recipient,
-        sender_id: TALKSASA_SENDER_ID,
-        type: "plain",
+        phone_number: `+${recipient}`,
         message,
       }),
     });
@@ -837,9 +834,19 @@ async function sendSubAdminCode(phone, code) {
     error.cause = cause;
     throw error;
   }
-  if (!response.ok) {
-    console.error(`TalkSasa rejected a sub-admin verification SMS (HTTP ${response.status}).`);
-    const error = new Error("TalkSasa could not send the verification SMS. Check the API token, sender ID, and provider account.");
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    result = null;
+  }
+  if (!response.ok || result?.success !== true) {
+    console.error(`SMS gateway rejected a sub-admin verification SMS (HTTP ${response.status}).`);
+    const error = new Error(
+      typeof result?.error === "string" && result.error
+        ? result.error
+        : "The SMS gateway could not send the verification code. Check its API configuration and try again.",
+    );
     error.status = 502;
     throw error;
   }
@@ -1055,7 +1062,7 @@ app.get("/health", async (req, res) => {
       ...getDatabaseDiagnostics(),
       ready: Boolean(databaseReady),
     },
-    smsConfigured: Boolean(TALKSASA_API_TOKEN && TALKSASA_SENDER_ID),
+    smsConfigured: SMS_CONFIGURED,
     pushConfigured: PUSH_CONFIGURED,
   });
 });
@@ -2238,7 +2245,7 @@ app.get("/api/admin/sub-accounts", requireOwnerAdmin, async (req, res) => {
     const adminsRes = await db.execute("SELECT slot, phone, phone_code_enabled FROM sub_admins ORDER BY slot");
     const bySlot = new Map(rowsToArray(adminsRes).map((admin) => [Number(admin.slot), admin]));
     res.json({
-      sms_configured: Boolean(TALKSASA_API_TOKEN && TALKSASA_SENDER_ID),
+      sms_configured: SMS_CONFIGURED,
       accounts: [1, 2, 3, 4].map((slot) => {
         const admin = bySlot.get(slot);
         return {
@@ -2261,11 +2268,11 @@ app.put("/api/admin/sub-accounts", requireOwnerAdmin, async (req, res) => {
       return res.status(400).json({ error: "Provide exactly four sub-admin slots." });
     }
     if (
-      (!TALKSASA_API_TOKEN || !TALKSASA_SENDER_ID) &&
+      !SMS_CONFIGURED &&
       slots.some((account) => account?.active && account?.phone_code_enabled)
     ) {
       return res.status(503).json({
-        error: "This API process has not loaded TALKSASA_API_TOKEN and TALKSASA_SENDER_ID from its .env file. Restart the API after updating .env.",
+        error: "SMS verification is not configured. Set TALKSASA_API_URL on the API server.",
       });
     }
     const existingRes = await db.execute("SELECT * FROM sub_admins");

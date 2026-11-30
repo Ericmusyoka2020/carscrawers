@@ -1,6 +1,5 @@
 
 
-
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
@@ -12,6 +11,7 @@ const PORT = process.env.PORT || 3000;
 const ALLOWED_ORIGINS = new Set([
   "https://cars.stackcrafts.com",
   "https://wariaracars.co.ke",
+  "https://www.wariaracars.co.ke",
   "https://main.wariaracars.co.ke",
 ]);
 

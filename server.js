@@ -1,6 +1,5 @@
 
 
-
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
@@ -9,6 +8,11 @@ import { createClient } from "@libsql/client";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const ALLOWED_ORIGINS = new Set([
+  "https://cars.stackcrafts.com",
+  "https://wariaracars.co.ke",
+  "https://main.wariaracars.co.ke",
+]);
 
 const TURSO_DATABASE_URL = process.env.TURSO_DATABASE_URL;
 const TURSO_AUTH_TOKEN = process.env.TURSO_AUTH_TOKEN;
@@ -35,7 +39,27 @@ const db = TURSO_DATABASE_URL
 let databaseInitialization;
 let databaseInitializationError = null;
 
-app.use(cors());
+app.use((req, res, next) => {
+  const origin = req.get("Origin");
+  if (origin && !ALLOWED_ORIGINS.has(origin)) {
+    return res.status(403).json({ error: "Origin not allowed." });
+  }
+  next();
+});
+app.use(cors({
+  origin(origin, callback) {
+    callback(null, origin && ALLOWED_ORIGINS.has(origin) ? origin : false);
+  },
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "x-admin-key"],
+  maxAge: 86400,
+}));
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  next();
+});
 app.use(express.json({ limit: "25mb" }));
 app.use("/api", async (req, res, next) => {
   if (req.path === "/config") return next();
@@ -579,6 +603,34 @@ async function requireAdmin(req, res, next) {
   } catch (error) {
     next(error);
   }
+}
+
+async function requireSeller(req, res, next) {
+  const authorization = req.get("authorization") || "";
+  const match = authorization.match(/^Bearer\s+(\S+)$/i);
+  if (!match) return res.status(401).json({ error: "A valid seller sign-in is required." });
+
+  try {
+    const identity = await verifyFirebaseIdToken(match[1]);
+    const userRes = await db.execute({
+      sql: "SELECT * FROM users WHERE email = ?",
+      args: [identity.email.trim().toLowerCase()],
+    });
+    const user = rowToObj(userRes);
+    if (!user) return res.status(401).json({ error: "Seller account not found." });
+    req.seller = user;
+    return next();
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    return next(error);
+  }
+}
+
+function requireSellerAccount(req, res, next) {
+  if (req.params.id !== req.seller.id) {
+    return res.status(403).json({ error: "You can only access your own seller account." });
+  }
+  next();
 }
 
 function requireOwnerAdmin(req, res, next) {
@@ -1164,10 +1216,13 @@ app.post("/api/sellers/reset-password", async (req, res) => {
   }
 });
 
-app.get("/api/sellers/lookup", async (req, res) => {
+app.get("/api/sellers/lookup", requireSeller, async (req, res) => {
   try {
     const { seller_id } = req.query;
     if (!seller_id) return res.status(400).json({ error: "seller_id is required." });
+    if (seller_id !== req.seller.id) {
+      return res.status(403).json({ error: "You can only access your own seller account." });
+    }
 
     const userRes = await db.execute({ sql: "SELECT * FROM users WHERE id = ?", args: [seller_id] });
     const user = rowToObj(userRes);
@@ -1196,7 +1251,7 @@ async function getActiveSeller(sellerId, res) {
   return user;
 }
 
-app.get("/api/sellers/:id/notifications", async (req, res) => {
+app.get("/api/sellers/:id/notifications", requireSeller, requireSellerAccount, async (req, res) => {
   try {
     const [notifRes, paymentsRes] = await Promise.all([
       db.execute({
@@ -1221,7 +1276,7 @@ app.get("/api/sellers/:id/notifications", async (req, res) => {
   }
 });
 
-app.get("/api/sellers/:id/listings", async (req, res) => {
+app.get("/api/sellers/:id/listings", requireSeller, requireSellerAccount, async (req, res) => {
   try {
     await syncExpiredListings();
     const listRes = await db.execute({
@@ -1239,7 +1294,7 @@ app.get("/api/sellers/:id/listings", async (req, res) => {
   }
 });
 
-app.post("/api/sellers/:id/appeal", async (req, res) => {
+app.post("/api/sellers/:id/appeal", requireSeller, requireSellerAccount, async (req, res) => {
   try {
     const { appeal_text } = req.body;
     const message = String(appeal_text || "").trim();
@@ -1270,11 +1325,14 @@ app.post("/api/sellers/:id/appeal", async (req, res) => {
 
 // ================= PLANS & LISTINGS =================
 
-app.post("/api/plans/purchase", async (req, res) => {
+app.post("/api/plans/purchase", requireSeller, async (req, res) => {
   try {
     const { seller_id, plan_id, payment_ref = "", payer_phone = "" } = req.body;
     if (!seller_id || !plan_id) {
       return res.status(400).json({ error: "seller_id and plan_id are required." });
+    }
+    if (seller_id !== req.seller.id) {
+      return res.status(403).json({ error: "You can only purchase a plan for your own seller account." });
     }
 
     const [userRes, planRes] = await Promise.all([
@@ -1517,18 +1575,17 @@ app.post("/api/listings/:id/report", async (req, res) => {
   }
 });
 
-app.post("/api/listings", async (req, res) => {
+app.post("/api/listings", requireSeller, async (req, res) => {
   try {
     const payload = req.body || {};
     const fieldError = validateAllPostFieldsRequired(payload);
     if (fieldError) return res.status(400).json({ error: fieldError });
 
-    if (!payload.seller_id) {
-      return res.status(400).json({ error: "Seller account is required." });
+    if (payload.seller_id !== req.seller.id) {
+      return res.status(403).json({ error: "You can only post from your own seller account." });
     }
 
-    const userRes = await db.execute({ sql: "SELECT * FROM users WHERE id = ?", args: [payload.seller_id] });
-    const user = rowToObj(userRes);
+    const user = req.seller;
 
     if (!user) return res.status(404).json({ error: "Seller account not found." });
     if (Number(user.is_suspended)) {
@@ -1636,21 +1693,19 @@ app.post("/api/listings", async (req, res) => {
   }
 });
 
-app.post("/api/listings/:id/repost", async (req, res) => {
+app.post("/api/listings/:id/repost", requireSeller, async (req, res) => {
   try {
     await syncExpiredListings();
     const listingRes = await db.execute({ sql: "SELECT * FROM listings WHERE id = ?", args: [req.params.id] });
     const listing = rowToObj(listingRes);
     if (!listing) return res.status(404).json({ error: "Expired post not found." });
-    if (!req.body?.seller_id || listing.seller_id !== req.body.seller_id) {
+    if (listing.seller_id !== req.seller.id) {
       return res.status(403).json({ error: "You can only repost your own post." });
     }
     if (!canRepostExpiredListing(listing)) {
       return res.status(410).json({ error: "The two-week repost period has ended. This post will be removed automatically." });
     }
-    const userRes = await db.execute({ sql: "SELECT * FROM users WHERE id = ?", args: [listing.seller_id] });
-    const user = rowToObj(userRes);
-    if (!user) return res.status(404).json({ error: "Seller account not found." });
+    const user = req.seller;
     if (Number(user.is_suspended)) {
       return res.status(403).json({ error: "Your seller account is suspended. You can only request a review." });
     }
@@ -1690,7 +1745,7 @@ app.post("/api/listings/:id/repost", async (req, res) => {
   }
 });
 
-app.put("/api/listings/:id", async (req, res) => {
+app.put("/api/listings/:id", requireSeller, async (req, res) => {
   try {
     const payload = req.body || {};
     const fieldError = validateAllPostFieldsRequired(payload);
@@ -1699,7 +1754,7 @@ app.put("/api/listings/:id", async (req, res) => {
     const existingRes = await db.execute({ sql: "SELECT * FROM listings WHERE id = ?", args: [req.params.id] });
     const existing = rowToObj(existingRes);
     if (!existing) return res.status(404).json({ error: "Listing not found." });
-    if (!payload.seller_id || existing.seller_id !== payload.seller_id) {
+    if (payload.seller_id !== req.seller.id || existing.seller_id !== req.seller.id) {
       return res.status(403).json({ error: "You can only edit your own post." });
     }
     const user = await getActiveSeller(existing.seller_id, res);
@@ -1761,7 +1816,7 @@ app.put("/api/listings/:id", async (req, res) => {
   }
 });
 
-app.patch("/api/listings/:id/status", async (req, res) => {
+app.patch("/api/listings/:id/status", requireSeller, async (req, res) => {
   try {
     const { status, seller_id } = req.body;
     if (!["active", "paused", "sold"].includes(status)) {
@@ -1770,10 +1825,10 @@ app.patch("/api/listings/:id/status", async (req, res) => {
     const listingRes = await db.execute({ sql: "SELECT * FROM listings WHERE id = ?", args: [req.params.id] });
     const listing = rowToObj(listingRes);
     if (!listing) return res.status(404).json({ error: "Listing not found." });
-    if (!seller_id || listing.seller_id !== seller_id) {
+    if (seller_id !== req.seller.id || listing.seller_id !== req.seller.id) {
       return res.status(403).json({ error: "You can only change the status of your own post." });
     }
-    const user = await getActiveSeller(seller_id, res);
+    const user = await getActiveSeller(req.seller.id, res);
     if (!user) return;
     const update = await db.execute({
       sql: "UPDATE listings SET status = ?, updated_at = ? WHERE id = ? AND seller_id = ?",
@@ -1818,7 +1873,7 @@ app.get("/api/priority/leaderboard", async (req, res) => {
   }
 });
 
-app.post("/api/listings/:id/prioritize", async (req, res) => {
+app.post("/api/listings/:id/prioritize", requireSeller, async (req, res) => {
   try {
     const { amount_kes, payment_ref = "", payer_phone = "", priority_plan_id } = req.body;
     const amount = Number(amount_kes);
@@ -1836,7 +1891,7 @@ app.post("/api/listings/:id/prioritize", async (req, res) => {
 
     const listing = rowToObj(listRes);
     if (!listing) return res.status(404).json({ error: "Listing not found." });
-    if (!req.body?.seller_id || listing.seller_id !== req.body.seller_id) {
+    if (req.body?.seller_id !== req.seller.id || listing.seller_id !== req.seller.id) {
       return res.status(403).json({ error: "You can only prioritize your own post." });
     }
     const user = await getActiveSeller(listing.seller_id, res);
@@ -2249,6 +2304,14 @@ app.put("/api/admin/listings/:id", requireAdmin, async (req, res) => {
         args.push(optionalNumber(payload[field]) ?? (field === "price_kes" ? 0 : null));
       }
     }
+    if (Object.hasOwn(payload, "expiry_days")) {
+      const expiryDays = Number(payload.expiry_days);
+      if (!Number.isSafeInteger(expiryDays) || expiryDays < 1) {
+        return res.status(400).json({ error: "Expiry duration must be a positive whole number of days." });
+      }
+      updates.push("expiry_days = ?");
+      args.push(expiryDays);
+    }
     if (updates.length) {
       updates.push("updated_at = ?");
       args.push(new Date().toISOString(), req.params.id);
@@ -2417,23 +2480,32 @@ app.post("/api/admin/listings/:id/moderate", requireAdmin, async (req, res) => {
 
 app.post("/api/admin/users/:id/gift-posts", requireAdmin, async (req, res) => {
   try {
-    const count = Number(req.body.posts_count || 0);
-    if (!count) return res.status(400).json({ error: "posts_count required." });
+    const count = Number(req.body?.posts_count);
+    const durationDays = Number(req.body?.duration_days);
+    if (!Number.isSafeInteger(count) || count < 1) {
+      return res.status(400).json({ error: "posts_count must be a positive whole number." });
+    }
+    if (!Number.isSafeInteger(durationDays) || durationDays < 1) {
+      return res.status(400).json({ error: "Gift expiry duration must be a positive whole number of days." });
+    }
 
     const userRes = await db.execute({ sql: "SELECT * FROM users WHERE id = ?", args: [req.params.id] });
     const user = rowToObj(userRes);
     if (!user) return res.status(404).json({ error: "User not found." });
 
-    const newCredits = Math.max(0, Number(user.paid_post_credits || 0) + count);
+    const newCredits = Number(user.paid_post_credits || 0) + count;
+    if (!Number.isSafeInteger(newCredits)) {
+      return res.status(400).json({ error: "Gifted post count exceeds the supported account limit." });
+    }
     await db.batch([
       { sql: "UPDATE users SET paid_post_credits = ? WHERE id = ?", args: [newCredits, user.id] },
       {
-        sql: "INSERT INTO seller_post_credit_lots (id, seller_id, remaining_posts, duration_days, created_at) VALUES (?, ?, ?, 70, ?)",
-        args: [crypto.randomUUID(), user.id, count, new Date().toISOString()],
+        sql: "INSERT INTO seller_post_credit_lots (id, seller_id, remaining_posts, duration_days, created_at) VALUES (?, ?, ?, ?, ?)",
+        args: [crypto.randomUUID(), user.id, count, durationDays, new Date().toISOString()],
       },
     ], "write");
-    await addSellerNotification(user.id, `Admin gifted ${count} post credit(s) to your account.`);
-    res.json({ message: "Gifted posts updated." });
+    await addSellerNotification(user.id, `Admin gifted ${count} post credit(s) to your account. Each post runs for ${durationDays} days after approval.`);
+    res.json({ message: `Gifted ${count} post credit(s), each valid for ${durationDays} days after approval.` });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

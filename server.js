@@ -824,7 +824,7 @@ async function sendSubAdminCode(phone, code) {
       },
       signal: AbortSignal.timeout(15000),
       body: JSON.stringify({
-        phone_number: `+${recipient}`,
+        phone_number: recipient,
         message,
       }),
     });

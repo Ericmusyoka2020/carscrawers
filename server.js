@@ -19,7 +19,6 @@ const PORT = getEnv("PORT") || 3000;
 const ALLOWED_ORIGINS = new Set([
   "https://cars.stackcrafts.com",
   "https://wariaracars.co.ke",
-  "https://www.wariaracars.co.ke",
   "https://main.wariaracars.co.ke",
 ]);
 
@@ -512,8 +511,8 @@ async function initDb() {
   }
   await db.execute(`
     UPDATE sub_admins
-    SET phone_code_enabled = 1
-    WHERE email_code_enabled = 1 AND phone_code_enabled = 0
+    SET phone_code_enabled = 0, code_hash = NULL, code_expires_at = NULL, code_failed_attempts = 0
+    WHERE (phone IS NULL OR TRIM(phone) = '') AND phone_code_enabled != 0
   `);
   await db.execute(`
     UPDATE listings

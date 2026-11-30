@@ -1,42 +1,47 @@
 
 
-import "dotenv/config";
+import dotenv from "dotenv";
 import express from "express";
 import cors from "cors";
 import crypto from "crypto";
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import * as webpush from "web-push";
 
+const localEnv = dotenv.config({
+  path: fileURLToPath(new URL(".env", import.meta.url)),
+}).parsed || {};
+const getEnv = (name) => String(process.env[name] || localEnv[name] || "").trim();
+
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = getEnv("PORT") || 3000;
 const ALLOWED_ORIGINS = new Set([
   "https://cars.stackcrafts.com",
   "https://wariaracars.co.ke",
   "https://www.wariaracars.co.ke",
   "https://xbnvkmgerknvuuggnbcxzaqdcgiupeherbiri.wariaracars.co.ke/admin.html",
-  "https://xbnvkmgerknvuuggnbcxzaqdcgiupeherbiri.wariaracars.co.ke",
 ]);
 
-const TURSO_DATABASE_URL = process.env.TURSO_DATABASE_URL;
-const TURSO_AUTH_TOKEN = process.env.TURSO_AUTH_TOKEN;
-const ADMIN_SECRET = process.env.ADMIN_SECRET || "";
-const TALKSASA_API_URL = process.env.TALKSASA_API_URL || "https://bulksms.talksasa.com/api/v3/sms/send";
-const TALKSASA_API_TOKEN = process.env.TALKSASA_API_TOKEN || "";
-const TALKSASA_SENDER_ID = process.env.TALKSASA_SENDER_ID || "";
-const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || "";
-const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || "";
-const PUSH_SUBJECT = process.env.VAPID_SUBJECT || "mailto:Wariaracars@gmail.com";
+const TURSO_DATABASE_URL = getEnv("TURSO_DATABASE_URL");
+const TURSO_AUTH_TOKEN = getEnv("TURSO_AUTH_TOKEN");
+const ADMIN_SECRET = getEnv("ADMIN_SECRET");
+const TALKSASA_API_URL = getEnv("TALKSASA_API_URL") || "https://bulksms.talksasa.com/api/v3/sms/send";
+const TALKSASA_API_TOKEN = getEnv("TALKSASA_API_TOKEN");
+const TALKSASA_SENDER_ID = getEnv("TALKSASA_SENDER_ID");
+const VAPID_PUBLIC_KEY = getEnv("VAPID_PUBLIC_KEY");
+const VAPID_PRIVATE_KEY = getEnv("VAPID_PRIVATE_KEY");
+const PUSH_SUBJECT = getEnv("VAPID_SUBJECT") || "mailto:Wariaracars@gmail.com";
 const PUSH_CONFIGURED = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
 if (PUSH_CONFIGURED) {
   webpush.setVapidDetails(PUSH_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 }
 const FIREBASE_CONFIG = {
-  apiKey: process.env.FIREBASE_API_KEY || "AIzaSyBea-tl8m56bKlw1dprDd6awM6xFqjeKRI",
-  authDomain: process.env.FIREBASE_AUTH_DOMAIN || "studio-324556329-8e72a.firebaseapp.com",
-  projectId: process.env.FIREBASE_PROJECT_ID || "studio-324556329-8e72a",
-  storageBucket: process.env.FIREBASE_STORAGE_BUCKET || "studio-324556329-8e72a.firebasestorage.app",
-  messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || "779859744868",
-  appId: process.env.FIREBASE_APP_ID || "1:779859744868:web:a317e563620c70f456e771",
+  apiKey: getEnv("FIREBASE_API_KEY") || "AIzaSyBea-tl8m56bKlw1dprDd6awM6xFqjeKRI",
+  authDomain: getEnv("FIREBASE_AUTH_DOMAIN") || "studio-324556329-8e72a.firebaseapp.com",
+  projectId: getEnv("FIREBASE_PROJECT_ID") || "studio-324556329-8e72a",
+  storageBucket: getEnv("FIREBASE_STORAGE_BUCKET") || "studio-324556329-8e72a.firebasestorage.app",
+  messagingSenderId: getEnv("FIREBASE_MESSAGING_SENDER_ID") || "779859744868",
+  appId: getEnv("FIREBASE_APP_ID") || "1:779859744868:web:a317e563620c70f456e771",
 };
 const FIREBASE_SIGNING_KEYS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 let firebaseSigningKeys = null;
@@ -2254,6 +2259,14 @@ app.put("/api/admin/sub-accounts", requireOwnerAdmin, async (req, res) => {
     const slots = req.body?.accounts;
     if (!Array.isArray(slots) || slots.length !== 4) {
       return res.status(400).json({ error: "Provide exactly four sub-admin slots." });
+    }
+    if (
+      (!TALKSASA_API_TOKEN || !TALKSASA_SENDER_ID) &&
+      slots.some((account) => account?.active && account?.phone_code_enabled)
+    ) {
+      return res.status(503).json({
+        error: "This API process has not loaded TALKSASA_API_TOKEN and TALKSASA_SENDER_ID from its .env file. Restart the API after updating .env.",
+      });
     }
     const existingRes = await db.execute("SELECT * FROM sub_admins");
     const existingBySlot = new Map(rowsToArray(existingRes).map((admin) => [Number(admin.slot), admin]));

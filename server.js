@@ -521,6 +521,17 @@ async function initDb() {
   }
   await db.execute(`
     UPDATE sub_admins
+    SET phone_code_enabled = 1,
+        email_code_enabled = 0,
+        code_hash = NULL,
+        code_expires_at = NULL,
+        code_failed_attempts = 0
+    WHERE email_code_enabled = 1
+      AND phone IS NOT NULL
+      AND TRIM(phone) != ''
+  `);
+  await db.execute(`
+    UPDATE sub_admins
     SET phone_code_enabled = 0, code_hash = NULL, code_expires_at = NULL, code_failed_attempts = 0
     WHERE (phone IS NULL OR TRIM(phone) = '') AND phone_code_enabled != 0
   `);

@@ -25,8 +25,18 @@ const ALLOWED_ORIGINS = new Set([
 const TURSO_DATABASE_URL = getEnv("TURSO_DATABASE_URL");
 const TURSO_AUTH_TOKEN = getEnv("TURSO_AUTH_TOKEN");
 const ADMIN_SECRET = getEnv("ADMIN_SECRET");
-const TALKSASA_API_URL = getEnv("TALKSASA_API_URL") || "https://parero.vercel.app/api/send-sms";
-const SMS_CONFIGURED = Boolean(TALKSASA_API_URL);
+const SMS_GATEWAY_URL =
+  getEnv("SMS_GATEWAY_URL") ||
+  getEnv("SMS_API_URL") ||
+  getEnv("TALKSASA_API_URL") ||
+  "https://parero.vercel.app/api/send-sms";
+const SMS_CONFIGURED = (() => {
+  try {
+    return new URL(SMS_GATEWAY_URL).protocol === "https:";
+  } catch {
+    return false;
+  }
+})();
 const VAPID_PUBLIC_KEY = getEnv("VAPID_PUBLIC_KEY");
 const VAPID_PRIVATE_KEY = getEnv("VAPID_PRIVATE_KEY");
 const PUSH_SUBJECT = getEnv("VAPID_SUBJECT") || "mailto:Wariaracars@gmail.com";
@@ -802,7 +812,7 @@ function maskPhone(phone) {
 
 async function sendSubAdminCode(phone, code) {
   if (!SMS_CONFIGURED) {
-    const error = new Error("SMS verification is not configured. Set TALKSASA_API_URL on the API server.");
+    const error = new Error("SMS verification is not configured. Set SMS_GATEWAY_URL on the API server to a valid HTTPS endpoint.");
     error.status = 503;
     throw error;
   }
@@ -815,7 +825,7 @@ async function sendSubAdminCode(phone, code) {
   const message = `Your Wariara admin verification code is ${code}. It expires in 10 minutes.`;
   let response;
   try {
-    response = await fetch(TALKSASA_API_URL, {
+    response = await fetch(SMS_GATEWAY_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1061,6 +1071,7 @@ app.get("/health", async (req, res) => {
       ...getDatabaseDiagnostics(),
       ready: Boolean(databaseReady),
     },
+    smsOtpSupported: true,
     smsConfigured: SMS_CONFIGURED,
     pushConfigured: PUSH_CONFIGURED,
   });
@@ -2244,6 +2255,7 @@ app.get("/api/admin/sub-accounts", requireOwnerAdmin, async (req, res) => {
     const adminsRes = await db.execute("SELECT slot, phone, phone_code_enabled FROM sub_admins ORDER BY slot");
     const bySlot = new Map(rowsToArray(adminsRes).map((admin) => [Number(admin.slot), admin]));
     res.json({
+      sms_otp_supported: true,
       sms_configured: SMS_CONFIGURED,
       accounts: [1, 2, 3, 4].map((slot) => {
         const admin = bySlot.get(slot);
@@ -2271,7 +2283,7 @@ app.put("/api/admin/sub-accounts", requireOwnerAdmin, async (req, res) => {
       slots.some((account) => account?.active && account?.phone_code_enabled)
     ) {
       return res.status(503).json({
-        error: "SMS verification is not configured. Set TALKSASA_API_URL on the API server.",
+        error: "SMS verification is not configured. Set SMS_GATEWAY_URL on the API server to a valid HTTPS endpoint.",
       });
     }
     const existingRes = await db.execute("SELECT * FROM sub_admins");

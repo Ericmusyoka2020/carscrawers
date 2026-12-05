@@ -50,7 +50,7 @@ const FIREBASE_CONFIG = {
   projectId: getEnv("FIREBASE_PROJECT_ID") || "mako-d268f",
   storageBucket: getEnv("FIREBASE_STORAGE_BUCKET") || "mako-d268f.firebasestorage.app",
   messagingSenderId: getEnv("FIREBASE_MESSAGING_SENDER_ID") || "1031047010432",
-  appId: getEnv("FIREBASE_APP_ID") || "1:1031047010432:web:a090153d2d440aa805ae65",
+  appId: getEnv("FIREBASE_APP_ID") || "1:1031047010432:web:59671560537d9e4f05ae65",
 };
 const FIREBASE_SIGNING_KEYS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 let firebaseSigningKeys = null;

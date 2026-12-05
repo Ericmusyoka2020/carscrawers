@@ -45,12 +45,12 @@ if (PUSH_CONFIGURED) {
   webpush.setVapidDetails(PUSH_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 }
 const FIREBASE_CONFIG = {
-  apiKey: getEnv("FIREBASE_API_KEY") || "AIzaSyBea-tl8m56bKlw1dprDd6awM6xFqjeKRI",
-  authDomain: getEnv("FIREBASE_AUTH_DOMAIN") || "studio-324556329-8e72a.firebaseapp.com",
-  projectId: getEnv("FIREBASE_PROJECT_ID") || "studio-324556329-8e72a",
-  storageBucket: getEnv("FIREBASE_STORAGE_BUCKET") || "studio-324556329-8e72a.firebasestorage.app",
-  messagingSenderId: getEnv("FIREBASE_MESSAGING_SENDER_ID") || "779859744868",
-  appId: getEnv("FIREBASE_APP_ID") || "1:779859744868:web:a317e563620c70f456e771",
+  apiKey: getEnv("FIREBASE_API_KEY") || "AIzaSyAfBJq5_iHwVjC6zRg1s7Rj6ivxCcIUE2w",
+  authDomain: getEnv("FIREBASE_AUTH_DOMAIN") || "mako-d268f.firebaseapp.com",
+  projectId: getEnv("FIREBASE_PROJECT_ID") || "mako-d268f",
+  storageBucket: getEnv("FIREBASE_STORAGE_BUCKET") || "mako-d268f.firebasestorage.app",
+  messagingSenderId: getEnv("FIREBASE_MESSAGING_SENDER_ID") || "1031047010432",
+  appId: getEnv("FIREBASE_APP_ID") || "1:1031047010432:web:a090153d2d440aa805ae65",
 };
 const FIREBASE_SIGNING_KEYS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 let firebaseSigningKeys = null;

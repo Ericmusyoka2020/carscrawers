@@ -1,56 +1,36 @@
 
 
 
-import dotenv from "dotenv";
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import crypto from "crypto";
-import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
-import * as webpush from "web-push";
-
-const localEnv = dotenv.config({
-  path: fileURLToPath(new URL(".env", import.meta.url)),
-}).parsed || {};
-const getEnv = (name) => String(process.env[name] || localEnv[name] || "").trim();
 
 const app = express();
-const PORT = getEnv("PORT") || 3000;
+const PORT = process.env.PORT || 3000;
 const ALLOWED_ORIGINS = new Set([
   "https://cars.stackcrafts.com",
   "https://wariaracars.co.ke",
-  "https://main.wariaracars.co.ke",
+  "https://www.wariaracars.co.ke",
+  "https://www.wariaracars.co.ke/admin.html",
+  "https://cars.stackcrafts.com/adminnkk.html",
 ]);
 
-const TURSO_DATABASE_URL = getEnv("TURSO_DATABASE_URL");
-const TURSO_AUTH_TOKEN = getEnv("TURSO_AUTH_TOKEN");
-const ADMIN_SECRET = getEnv("ADMIN_SECRET");
-const SMS_GATEWAY_URL =
-  getEnv("SMS_GATEWAY_URL") ||
-  getEnv("SMS_API_URL") ||
-  getEnv("TALKSASA_API_URL") ||
-  "https://parero.vercel.app/api/send-sms";
-const SMS_CONFIGURED = (() => {
-  try {
-    return new URL(SMS_GATEWAY_URL).protocol === "https:";
-  } catch {
-    return false;
-  }
-})();
-const VAPID_PUBLIC_KEY = getEnv("VAPID_PUBLIC_KEY");
-const VAPID_PRIVATE_KEY = getEnv("VAPID_PRIVATE_KEY");
-const PUSH_SUBJECT = getEnv("VAPID_SUBJECT") || "mailto:Wariaracars@gmail.com";
-const PUSH_CONFIGURED = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
-if (PUSH_CONFIGURED) {
-  webpush.setVapidDetails(PUSH_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
-}
+const TURSO_DATABASE_URL = process.env.TURSO_DATABASE_URL;
+const TURSO_AUTH_TOKEN = process.env.TURSO_AUTH_TOKEN;
+const ADMIN_SECRET = process.env.ADMIN_SECRET || "";
+const EMAILJS_PUBLIC_KEY = process.env.EMAILJS_PUBLIC_KEY || "";
+const EMAILJS_PRIVATE_KEY = process.env.EMAILJS_PRIVATE_KEY || "";
+const EMAILJS_SERVICE_ID = process.env.EMAILJS_SERVICE_ID || "";
+const EMAILJS_TEMPLATE_ID = process.env.EMAILJS_TEMPLATE_ID || "";
 const FIREBASE_CONFIG = {
-  apiKey: getEnv("FIREBASE_API_KEY") || "AIzaSyAfBJq5_iHwVjC6zRg1s7Rj6ivxCcIUE2w",
-  authDomain: getEnv("FIREBASE_AUTH_DOMAIN") || "mako-d268f.firebaseapp.com",
-  projectId: getEnv("FIREBASE_PROJECT_ID") || "mako-d268f",
-  storageBucket: getEnv("FIREBASE_STORAGE_BUCKET") || "mako-d268f.firebasestorage.app",
-  messagingSenderId: getEnv("FIREBASE_MESSAGING_SENDER_ID") || "1031047010432",
-  appId: getEnv("FIREBASE_APP_ID") || "1:1031047010432:web:59671560537d9e4f05ae65",
+  apiKey: process.env.FIREBASE_API_KEY || "AIzaSyBea-tl8m56bKlw1dprDd6awM6xFqjeKRI",
+  authDomain: process.env.FIREBASE_AUTH_DOMAIN || "studio-324556329-8e72a.firebaseapp.com",
+  projectId: process.env.FIREBASE_PROJECT_ID || "studio-324556329-8e72a",
+  storageBucket: process.env.FIREBASE_STORAGE_BUCKET || "studio-324556329-8e72a.firebasestorage.app",
+  messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || "779859744868",
+  appId: process.env.FIREBASE_APP_ID || "1:779859744868:web:a317e563620c70f456e771",
 };
 const FIREBASE_SIGNING_KEYS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 let firebaseSigningKeys = null;
@@ -314,8 +294,6 @@ async function initDb() {
         pin_hash TEXT NOT NULL,
         email TEXT,
         email_code_enabled INTEGER NOT NULL DEFAULT 0,
-        phone TEXT,
-        phone_code_enabled INTEGER NOT NULL DEFAULT 0,
         code_hash TEXT,
         code_expires_at TEXT,
         code_failed_attempts INTEGER NOT NULL DEFAULT 0,
@@ -331,12 +309,6 @@ async function initDb() {
         ip_hash TEXT PRIMARY KEY,
         attempts INTEGER NOT NULL DEFAULT 0,
         locked_until TEXT
-      )`,
-      `CREATE TABLE IF NOT EXISTS admin_push_subscriptions (
-        endpoint TEXT PRIMARY KEY,
-        subscription_json TEXT NOT NULL,
-        portal TEXT NOT NULL,
-        updated_at TEXT NOT NULL
       )`,
     ],
     "write"
@@ -509,32 +481,6 @@ async function initDb() {
       await db.execute(`ALTER TABLE payment_notifications ADD COLUMN ${column} ${definition}`);
     }
   }
-  const subAdminColumns = await db.execute("PRAGMA table_info(sub_admins)");
-  const existingSubAdminColumns = new Set(subAdminColumns.rows.map((row) => row.name));
-  for (const [column, definition] of [
-    ["phone", "TEXT"],
-    ["phone_code_enabled", "INTEGER NOT NULL DEFAULT 0"],
-  ]) {
-    if (!existingSubAdminColumns.has(column)) {
-      await db.execute(`ALTER TABLE sub_admins ADD COLUMN ${column} ${definition}`);
-    }
-  }
-  await db.execute(`
-    UPDATE sub_admins
-    SET phone_code_enabled = 1,
-        email_code_enabled = 0,
-        code_hash = NULL,
-        code_expires_at = NULL,
-        code_failed_attempts = 0
-    WHERE email_code_enabled = 1
-      AND phone IS NOT NULL
-      AND TRIM(phone) != ''
-  `);
-  await db.execute(`
-    UPDATE sub_admins
-    SET phone_code_enabled = 0, code_hash = NULL, code_expires_at = NULL, code_failed_attempts = 0
-    WHERE (phone IS NULL OR TRIM(phone) = '') AND phone_code_enabled != 0
-  `);
   await db.execute(`
     UPDATE listings
     SET seller_name = COALESCE(
@@ -808,96 +754,65 @@ function hashSubAdminCode(code) {
   return crypto.createHash("sha256").update(String(code)).digest("hex");
 }
 
-function normalizeKenyanPhone(value) {
-  const digits = String(value || "").replace(/\D/g, "");
-  if (/^0[17]\d{8}$/.test(digits)) return `254${digits.slice(1)}`;
-  if (/^254[17]\d{8}$/.test(digits)) return digits;
-  if (/^[17]\d{8}$/.test(digits)) return `254${digits}`;
-  return null;
+function maskEmail(email) {
+  const [name, domain] = String(email || "").split("@");
+  if (!name || !domain) return "";
+  return `${name.slice(0, 1)}${"*".repeat(Math.max(2, name.length - 1))}@${domain}`;
 }
 
-function maskPhone(phone) {
-  const normalized = normalizeKenyanPhone(phone);
-  return normalized ? `+${normalized.slice(0, 3)} ••• ••• ${normalized.slice(-3)}` : "";
-}
-
-async function sendSubAdminCode(phone, code) {
-  if (!SMS_CONFIGURED) {
-    const error = new Error("SMS verification is not configured. Set SMS_GATEWAY_URL on the API server to a valid HTTPS endpoint.");
+async function sendSubAdminCode(email, code) {
+  if (!EMAILJS_PUBLIC_KEY || !EMAILJS_PRIVATE_KEY || !EMAILJS_SERVICE_ID || !EMAILJS_TEMPLATE_ID) {
+    const error = new Error("Email verification is not configured. Set the EmailJS service, template, public, and private keys on the API server.");
     error.status = 503;
     throw error;
   }
-  const recipient = normalizeKenyanPhone(phone);
-  if (!recipient) {
-    const error = new Error("This sub-admin has no valid Kenyan mobile number. Ask the primary admin to update it.");
-    error.status = 400;
-    throw error;
-  }
-  const message = `Your Wariara admin verification code is ${code}. It expires in 10 minutes.`;
+  const appName = "Wariara Cars Central Rift Admin";
+  const message = `Your ${appName} verification code is ${code}. It expires in 10 minutes.`;
   let response;
   try {
-    response = await fetch(SMS_GATEWAY_URL, {
+    response = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       signal: AbortSignal.timeout(15000),
       body: JSON.stringify({
-        phone_number: recipient,
-        message,
+        service_id: EMAILJS_SERVICE_ID,
+        template_id: EMAILJS_TEMPLATE_ID,
+        user_id: EMAILJS_PUBLIC_KEY,
+        accessToken: EMAILJS_PRIVATE_KEY,
+        template_params: {
+          to_email: email,
+          recipient_email: email,
+          user_email: email,
+          to_name: email,
+          email,
+          subject: `${appName} verification code`,
+          email_subject: `${appName} verification code`,
+          message,
+          content: message,
+          verification_message: message,
+          code_message: message,
+          passcode: code,
+          verification_code: code,
+          verificationCode: code,
+          otp_code: code,
+          code,
+          otp: code,
+          app_name: appName,
+          expires_in: "10 minutes",
+        },
       }),
     });
   } catch (cause) {
-    const error = new Error("Could not send the verification SMS. Please try again.");
+    const error = new Error("Could not send the verification email. Please try again.");
     error.status = 502;
     error.cause = cause;
     throw error;
   }
-  let result;
-  try {
-    result = await response.json();
-  } catch {
-    result = null;
-  }
-  if (!response.ok || result?.success !== true) {
-    console.error(`SMS gateway rejected a sub-admin verification SMS (HTTP ${response.status}).`);
-    const error = new Error(
-      typeof result?.error === "string" && result.error
-        ? result.error
-        : "The SMS gateway could not send the verification code. Check its API configuration and try again.",
-    );
+  if (!response.ok) {
+    console.error(`EmailJS rejected a sub-admin verification email (HTTP ${response.status}).`);
+    const error = new Error("EmailJS could not send the verification email. Check the EmailJS service and template configuration.");
     error.status = 502;
     throw error;
-  }
-}
-
-async function notifyAdmins(title, body) {
-  if (!PUSH_CONFIGURED) return;
-  try {
-    const subscriptionsRes = await db.execute("SELECT endpoint, subscription_json, portal FROM admin_push_subscriptions");
-    const subscriptions = rowsToArray(subscriptionsRes);
-    await Promise.all(subscriptions.map(async (entry) => {
-      try {
-        await webpush.sendNotification(
-          JSON.parse(entry.subscription_json),
-          JSON.stringify({
-            title,
-            body,
-            url: entry.portal === "adminsub" ? "/adminsub.html" : "/admin.html",
-          }),
-          { TTL: 86400 },
-        );
-      } catch (error) {
-        if (error.statusCode === 404 || error.statusCode === 410) {
-          await db.execute({ sql: "DELETE FROM admin_push_subscriptions WHERE endpoint = ?", args: [entry.endpoint] });
-          return;
-        }
-        console.error("Could not send an admin push notification:", error);
-      }
-    }));
-  } catch (error) {
-    console.error("Could not load admin push subscriptions:", error);
   }
 }
 
@@ -1024,10 +939,6 @@ async function addPaymentNotification({ sellerId, payerName, payerPhone, payerEm
       new Date().toISOString(),
     ],
   });
-  await notifyAdmins(
-    "Payment received",
-    `${payerName || "A user"}: ${purpose || "Payment"} — KES ${Number(amountKes || 0).toLocaleString()}.`,
-  );
 }
 
 function validateAllPostFieldsRequired(payload) {
@@ -1082,9 +993,9 @@ app.get("/health", async (req, res) => {
       ...getDatabaseDiagnostics(),
       ready: Boolean(databaseReady),
     },
-    smsOtpSupported: true,
-    smsConfigured: SMS_CONFIGURED,
-    pushConfigured: PUSH_CONFIGURED,
+    emailjsConfigured: Boolean(
+      EMAILJS_PUBLIC_KEY && EMAILJS_PRIVATE_KEY && EMAILJS_SERVICE_ID && EMAILJS_TEMPLATE_ID
+    ),
   });
 });
 
@@ -1208,9 +1119,7 @@ app.post("/api/sellers/account", async (req, res) => {
     });
 
     const createdRes = await db.execute({ sql: "SELECT * FROM users WHERE id = ?", args: [id] });
-    const createdUser = rowToObj(createdRes);
-    await notifyAdmins("New seller account", `${createdUser.name} registered from ${createdUser.town}.`);
-    res.json({ user: sanitizeUser(createdUser) });
+    res.json({ user: sanitizeUser(rowToObj(createdRes)) });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
@@ -1399,7 +1308,7 @@ app.post("/api/sellers/:id/appeal", requireSeller, requireSellerAccount, async (
       return res.status(400).json({ error: "Review message must be 2,000 characters or fewer." });
     }
     const userRes = await db.execute({
-      sql: "SELECT id, name, is_suspended FROM users WHERE id = ?",
+      sql: "SELECT id, is_suspended FROM users WHERE id = ?",
       args: [req.params.id],
     });
     const user = rowToObj(userRes);
@@ -1411,7 +1320,6 @@ app.post("/api/sellers/:id/appeal", requireSeller, requireSellerAccount, async (
       sql: "UPDATE users SET appeal_text = ?, appeal_status = 'pending' WHERE id = ?",
       args: [message, req.params.id],
     });
-    await notifyAdmins("Seller account appeal", `${user.name} submitted an account review request.`);
     res.json({ message: "Review request sent to Admin." });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1655,12 +1563,6 @@ app.post("/api/listings/:id/report", async (req, res) => {
       return res.status(400).json({ error: "Report reason is required." });
     }
 
-    const listingRes = await db.execute({
-      sql: "SELECT title, seller_name FROM listings WHERE id = ?",
-      args: [req.params.id],
-    });
-    const listing = rowToObj(listingRes);
-    if (!listing) return res.status(404).json({ error: "Listing not found." });
     const info = await db.execute({
       sql: "UPDATE listings SET status = 'reported_suspended', report_reason = ?, updated_at = ? WHERE id = ?",
       args: [String(reason).trim(), new Date().toISOString(), req.params.id],
@@ -1670,10 +1572,6 @@ app.post("/api/listings/:id/report", async (req, res) => {
       return res.status(404).json({ error: "Listing not found." });
     }
 
-    await notifyAdmins(
-      "Listing reported",
-      `${listing.title} by ${listing.seller_name} was reported: ${String(reason).trim()}`,
-    );
     res.json({ message: "Post reported and temporarily suspended for Admin review." });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1788,7 +1686,6 @@ app.post("/api/listings", requireSeller, async (req, res) => {
     );
 
     const createdRes = await db.execute({ sql: "SELECT * FROM listings WHERE id = ?", args: [id] });
-    await notifyAdmins("New listing submitted", `${user.name} submitted "${title}" for approval.`);
 
     res.json({
       message: "Post submitted and sent to Admin for approval.",
@@ -1845,7 +1742,6 @@ app.post("/api/listings/:id/repost", requireSeller, async (req, res) => {
       `Repost requested for "${listing.title}". One purchased post credit was used; the post is pending Admin approval and will run for ${durationDays} days after approval.`
     );
     const updatedRes = await db.execute({ sql: "SELECT * FROM listings WHERE id = ?", args: [listing.id] });
-    await notifyAdmins("Listing reposted", `${user.name} resubmitted "${listing.title}" for approval.`);
     res.json({ message: "Post submitted for approval using one purchased post credit.", listing: rowToObj(updatedRes) });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1917,7 +1813,6 @@ app.put("/api/listings/:id", requireSeller, async (req, res) => {
     }
 
     const updatedRes = await db.execute({ sql: "SELECT * FROM listings WHERE id = ?", args: [existing.id] });
-    await notifyAdmins("Listing updated", `${user.name} updated "${existing.title}".`);
     res.json({ message: "Post updated.", listing: rowToObj(updatedRes) });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1945,7 +1840,6 @@ app.patch("/api/listings/:id/status", requireSeller, async (req, res) => {
     if (!Number(update.rowsAffected)) return res.status(404).json({ error: "Listing not found." });
     const updatedRes = await db.execute({ sql: "SELECT * FROM listings WHERE id = ?", args: [req.params.id] });
     const updated = rowToObj(updatedRes);
-    await notifyAdmins("Listing status changed", `${user.name} marked "${listing.title}" as ${status}.`);
     res.json({ listing: updated });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2126,7 +2020,7 @@ app.post("/api/admin/sub/login", async (req, res) => {
     if (!admin) return failSubAdminLogin(res, limiter.ipHash, limiter.attempts);
     await db.execute({ sql: "DELETE FROM sub_admin_login_limits WHERE ip_hash = ?", args: [limiter.ipHash] });
 
-    if (Number(admin.phone_code_enabled)) {
+    if (Number(admin.email_code_enabled)) {
       const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
       const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
       await db.execute({
@@ -2134,7 +2028,7 @@ app.post("/api/admin/sub/login", async (req, res) => {
         args: [hashSubAdminCode(code), expiresAt, admin.slot],
       });
       try {
-        await sendSubAdminCode(admin.phone, code);
+        await sendSubAdminCode(admin.email, code);
       } catch (error) {
         await db.execute({
           sql: "UPDATE sub_admins SET code_hash = NULL, code_expires_at = NULL WHERE slot = ?",
@@ -2142,7 +2036,7 @@ app.post("/api/admin/sub/login", async (req, res) => {
         });
         throw error;
       }
-      return res.json({ requires_code: true, phone_hint: maskPhone(admin.phone) });
+      return res.json({ requires_code: true, email_hint: maskEmail(admin.email) });
     }
 
     return res.json(await createSubAdminSession(admin.slot));
@@ -2167,12 +2061,12 @@ app.post("/api/admin/sub/verify", async (req, res) => {
       crypto.timingSafeEqual(codeHash, expectedHash);
     if (
       !admin ||
-      !Number(admin.phone_code_enabled) ||
+      !Number(admin.email_code_enabled) ||
       !admin.code_expires_at ||
       new Date(admin.code_expires_at).getTime() <= Date.now() ||
       !codeMatches
     ) {
-      if (admin && Number(admin.phone_code_enabled)) {
+      if (admin && Number(admin.email_code_enabled)) {
         const failedAttempts = Number(admin.code_failed_attempts || 0) + 1;
         await db.execute({
           sql: `UPDATE sub_admins SET code_failed_attempts = ?, code_hash = ?, code_expires_at = ?
@@ -2212,69 +2106,21 @@ app.post("/api/admin/sub/logout", requireAdmin, async (req, res) => {
   }
 });
 
-app.get("/api/admin/push/config", requireAdmin, (req, res) => {
-  res.json({ configured: PUSH_CONFIGURED, public_key: PUSH_CONFIGURED ? VAPID_PUBLIC_KEY : "" });
-});
-
-app.post("/api/admin/push/subscriptions", requireAdmin, async (req, res) => {
-  try {
-    if (!PUSH_CONFIGURED) {
-      return res.status(503).json({ error: "Push notifications are not configured on the API server." });
-    }
-    const subscription = req.body?.subscription;
-    const portal = req.body?.portal;
-    let endpoint;
-    try {
-      endpoint = new URL(String(subscription?.endpoint || ""));
-    } catch {
-      return res.status(400).json({ error: "A valid push subscription is required." });
-    }
-    if (
-      endpoint.protocol !== "https:" ||
-      typeof subscription?.keys?.p256dh !== "string" ||
-      typeof subscription?.keys?.auth !== "string" ||
-      !["admin", "adminsub"].includes(portal)
-    ) {
-      return res.status(400).json({ error: "The push subscription is invalid." });
-    }
-    await db.execute({
-      sql: `INSERT INTO admin_push_subscriptions (endpoint, subscription_json, portal, updated_at)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT(endpoint) DO UPDATE SET subscription_json = excluded.subscription_json,
-          portal = excluded.portal, updated_at = excluded.updated_at`,
-      args: [endpoint.toString(), JSON.stringify(subscription), portal, new Date().toISOString()],
-    });
-    return res.json({ message: "Push notifications enabled on this device." });
-  } catch (error) {
-    return res.status(500).json({ error: error.message });
-  }
-});
-
-app.delete("/api/admin/push/subscriptions", requireAdmin, async (req, res) => {
-  try {
-    const endpoint = String(req.body?.endpoint || "");
-    if (!endpoint) return res.status(400).json({ error: "A push subscription endpoint is required." });
-    await db.execute({ sql: "DELETE FROM admin_push_subscriptions WHERE endpoint = ?", args: [endpoint] });
-    return res.json({ message: "Push notifications disabled on this device." });
-  } catch (error) {
-    return res.status(500).json({ error: error.message });
-  }
-});
-
 app.get("/api/admin/sub-accounts", requireOwnerAdmin, async (req, res) => {
   try {
-    const adminsRes = await db.execute("SELECT slot, phone, phone_code_enabled FROM sub_admins ORDER BY slot");
+    const adminsRes = await db.execute("SELECT slot, email, email_code_enabled FROM sub_admins ORDER BY slot");
     const bySlot = new Map(rowsToArray(adminsRes).map((admin) => [Number(admin.slot), admin]));
     res.json({
-      sms_otp_supported: true,
-      sms_configured: SMS_CONFIGURED,
+      emailjs_configured: Boolean(
+        EMAILJS_PUBLIC_KEY && EMAILJS_PRIVATE_KEY && EMAILJS_SERVICE_ID && EMAILJS_TEMPLATE_ID
+      ),
       accounts: [1, 2, 3, 4].map((slot) => {
         const admin = bySlot.get(slot);
         return {
           slot,
           active: Boolean(admin),
-          phone: admin?.phone || "",
-          phone_code_enabled: Boolean(Number(admin?.phone_code_enabled || 0)),
+          email: admin?.email || "",
+          email_code_enabled: Boolean(Number(admin?.email_code_enabled || 0)),
         };
       }),
     });
@@ -2289,14 +2135,6 @@ app.put("/api/admin/sub-accounts", requireOwnerAdmin, async (req, res) => {
     if (!Array.isArray(slots) || slots.length !== 4) {
       return res.status(400).json({ error: "Provide exactly four sub-admin slots." });
     }
-    if (
-      !SMS_CONFIGURED &&
-      slots.some((account) => account?.active && account?.phone_code_enabled)
-    ) {
-      return res.status(503).json({
-        error: "SMS verification is not configured. Set SMS_GATEWAY_URL on the API server to a valid HTTPS endpoint.",
-      });
-    }
     const existingRes = await db.execute("SELECT * FROM sub_admins");
     const existingBySlot = new Map(rowsToArray(existingRes).map((admin) => [Number(admin.slot), admin]));
     const normalized = [];
@@ -2309,9 +2147,8 @@ app.put("/api/admin/sub-accounts", requireOwnerAdmin, async (req, res) => {
         normalized.push({ slot, active: false });
         continue;
       }
-      const rawPhone = String(input.phone || "").trim();
-      const phone = rawPhone ? normalizeKenyanPhone(rawPhone) : null;
-      const codeEnabled = Boolean(input.phone_code_enabled);
+      const email = String(input.email || "").trim().toLowerCase();
+      const codeEnabled = Boolean(input.email_code_enabled);
       const pin = String(input.pin || "").trim();
       const existing = existingBySlot.get(slot);
       if (pin && !/^\d{6}$/.test(pin)) {
@@ -2320,16 +2157,13 @@ app.put("/api/admin/sub-accounts", requireOwnerAdmin, async (req, res) => {
       if (!existing && !pin) {
         return res.status(400).json({ error: `Sub-admin ${slot}: enter a 6-digit PIN to create this login.` });
       }
-      if (rawPhone && !phone) {
-        return res.status(400).json({ error: `Sub-admin ${slot}: enter a valid Kenyan mobile number.` });
-      }
-      if (codeEnabled && !phone) {
-        return res.status(400).json({ error: `Sub-admin ${slot}: a mobile number is required for SMS verification.` });
+      if (codeEnabled && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ error: `Sub-admin ${slot}: a valid email is required when email codes are enabled.` });
       }
       normalized.push({
         slot,
         active: true,
-        phone: phone ? `+${phone}` : null,
+        email: email || null,
         codeEnabled,
         pinHash: pin ? hashSubAdminPin(pin) : existing.pin_hash,
         pin,
@@ -2352,14 +2186,12 @@ app.put("/api/admin/sub-accounts", requireOwnerAdmin, async (req, res) => {
       }
       await db.execute({
         sql: `INSERT INTO sub_admins
-          (slot, pin_hash, email, email_code_enabled, phone, phone_code_enabled,
-            code_hash, code_expires_at, code_failed_attempts, updated_at)
-          VALUES (?, ?, NULL, 0, ?, ?, NULL, NULL, 0, ?)
-          ON CONFLICT(slot) DO UPDATE SET pin_hash = excluded.pin_hash, email = NULL,
-            email_code_enabled = 0, phone = excluded.phone,
-            phone_code_enabled = excluded.phone_code_enabled, code_hash = NULL,
+          (slot, pin_hash, email, email_code_enabled, code_hash, code_expires_at, code_failed_attempts, updated_at)
+          VALUES (?, ?, ?, ?, NULL, NULL, 0, ?)
+          ON CONFLICT(slot) DO UPDATE SET pin_hash = excluded.pin_hash, email = excluded.email,
+            email_code_enabled = excluded.email_code_enabled, code_hash = NULL,
             code_expires_at = NULL, code_failed_attempts = 0, updated_at = excluded.updated_at`,
-        args: [account.slot, account.pinHash, account.phone, account.codeEnabled ? 1 : 0, new Date().toISOString()],
+        args: [account.slot, account.pinHash, account.email, account.codeEnabled ? 1 : 0, new Date().toISOString()],
       });
     }
     res.json({ message: "Sub-admin logins saved. Existing sessions have been signed out." });
@@ -2853,43 +2685,6 @@ if (!isVercel) {
     });
   });
 }
-
-app.get("/service-worker.js", (req, res) => {
-  res.setHeader("Cache-Control", "no-cache");
-  res.setHeader("Service-Worker-Allowed", "/");
-  res.type("application/javascript").send(`
-self.addEventListener("push", (event) => {
-  let payload = {};
-  try {
-    payload = event.data ? event.data.json() : {};
-  } catch {
-    payload = { body: event.data ? event.data.text() : "" };
-  }
-  event.waitUntil(self.registration.showNotification(payload.title || "Wariara Admin", {
-    body: payload.body || "There is new account activity.",
-    icon: "/logo.png",
-    badge: "/logo.png",
-    tag: "wariara-admin-" + Date.now(),
-    data: { url: payload.url || "/admin.html" }
-  }));
-});
-
-self.addEventListener("notificationclick", (event) => {
-  event.notification.close();
-  const target = new URL(event.notification.data && event.notification.data.url || "/admin.html", self.location.origin);
-  if (target.origin !== self.location.origin) return;
-  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
-    for (const client of clients) {
-      if ("focus" in client) {
-        client.navigate(target.href);
-        return client.focus();
-      }
-    }
-    return self.clients.openWindow(target.href);
-  }));
-});
-`);
-});
 
 app.get("/", (req, res) => res.json({ service: "Wariara Cars API", api: "/api" }));
 app.use((req, res) => res.status(404).json({ error: "Not found." }));

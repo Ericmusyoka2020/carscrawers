@@ -15,6 +15,7 @@ const ALLOWED_ORIGINS = new Set([
   "https://www.wariaracars.co.ke",
   "https://www.wariaracars.co.ke/admin.html",
   "https://cars.stackcrafts.com/adminnkk.html",
+  "https://xbnvkmgerknvuuggnbcxzaqdcgiupeherbiri.wariaracars.co.ke",
 ]);
 
 const TURSO_DATABASE_URL = process.env.TURSO_DATABASE_URL;

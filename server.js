@@ -25,12 +25,13 @@ const EMAILJS_PRIVATE_KEY = process.env.EMAILJS_PRIVATE_KEY || "";
 const EMAILJS_SERVICE_ID = process.env.EMAILJS_SERVICE_ID || "";
 const EMAILJS_TEMPLATE_ID = process.env.EMAILJS_TEMPLATE_ID || "";
 const FIREBASE_CONFIG = {
-  apiKey: process.env.FIREBASE_API_KEY || "AIzaSyBea-tl8m56bKlw1dprDd6awM6xFqjeKRI",
-  authDomain: process.env.FIREBASE_AUTH_DOMAIN || "studio-324556329-8e72a.firebaseapp.com",
-  projectId: process.env.FIREBASE_PROJECT_ID || "studio-324556329-8e72a",
-  storageBucket: process.env.FIREBASE_STORAGE_BUCKET || "studio-324556329-8e72a.firebasestorage.app",
-  messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || "779859744868",
-  appId: process.env.FIREBASE_APP_ID || "1:779859744868:web:a317e563620c70f456e771",
+  apiKey: process.env.FIREBASE_API_KEY || "AIzaSyAfBJq5_iHwVjC6zRg1s7Rj6ivxCcIUE2w",
+  authDomain: process.env.FIREBASE_AUTH_DOMAIN || "mako-d268f.firebaseapp.com",
+  projectId: process.env.FIREBASE_PROJECT_ID || "mako-d268f",
+  storageBucket: process.env.FIREBASE_STORAGE_BUCKET || "mako-d268f.firebasestorage.app",
+  messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || "1031047010432",
+  appId: process.env.FIREBASE_APP_ID || "1:1031047010432:web:59671560537d9e4f05ae65",
+  measurementId: process.env.FIREBASE_MEASUREMENT_ID || "G-5MB411FQZE",
 };
 const FIREBASE_SIGNING_KEYS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 let firebaseSigningKeys = null;
